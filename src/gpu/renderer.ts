@@ -381,8 +381,14 @@ export class CrtRenderer {
     this.canvas.height = Math.round(cssH * dpr);
     this.contentW = Math.max(1, cssW - INSET * 2);
     this.contentH = Math.max(1, cssH - INSET * 2);
-    const winW = Math.max(1, Math.round(this.contentW * dpr));
-    const winH = Math.max(1, Math.round(this.contentH * dpr));
+    this.warp = window.innerWidth > 1200;
+    this.transform = createTransform(cssW, cssH, INSET, this.warp);
+    // The original paints the window layer with the content zoom already
+    // applied (text is rasterised at the final scale), so rasterise this layer
+    // at dpr*zoom too instead of resampling a dpr-sized texture.
+    const winScale = dpr * this.transform.scale;
+    const winW = Math.max(1, Math.round(this.contentW * winScale));
+    const winH = Math.max(1, Math.round(this.contentH * winScale));
     if (!this.flatTarget) {
       this.flatTarget = new RenderTarget(this.gl, this.canvas.width, this.canvas.height);
       this.windowTarget = new RenderTarget(this.gl, winW, winH);
@@ -390,11 +396,9 @@ export class CrtRenderer {
       this.flatTarget.resize(this.canvas.width, this.canvas.height);
       this.windowTarget.resize(winW, winH);
     }
-    this.warp = window.innerWidth > 1200;
     const wasMobile = this.isMobile;
     this.isMobile = window.innerWidth < 768;
     this.room.resize(window.innerWidth, window.innerHeight, cssW - 2, cssH - 2, dpr);
-    this.transform = createTransform(cssW, cssH, INSET, this.warp);
     this.field = fieldGeometry(cssW, cssH, this.map.width, this.map.height);
     const key = window.innerWidth < 640 ? "phone" : window.innerWidth < 768 ? "tablet" : "desktop";
     if (this.scene && (key !== this.layoutKey || wasMobile !== this.isMobile)) {
@@ -465,17 +469,18 @@ export class CrtRenderer {
           this.gl,
           size,
           weight,
-          this.dpr,
+          this.dpr * this.transform.scale,
           mono ? MONO_STACK : "Unifont, monospace",
           extra,
         ),
       // The window layer is rasterised unscaled, like the browser's own
-      // layer; the zoom happens when it is composited onto the flat screen.
+      // layer; its target is dpr*zoom-sized so glyphs rasterise at the final
+      // on-screen scale (the composite then samples it 1:1).
       transform: IDENTITY,
       cssW: w,
       cssH: h,
-      dpr: this.dpr,
-      setClip: (rect) => setClip(this.gl, w, h, this.dpr, rect),
+      dpr: this.dpr * this.transform.scale,
+      setClip: (rect) => setClip(this.gl, w, h, this.dpr * this.transform.scale, rect),
       flushQuads: () => {
         this.gl.useProgram(this.solid.program);
         setUniforms(this.gl, this.solid, { u_scale: 1, u_offset: [0, 0] });
