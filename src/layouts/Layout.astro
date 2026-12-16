@@ -17,6 +17,7 @@ const { title = defaults.title, description = defaults.description, image = defa
   Astro.props;
 
 const canonicalURL = new URL(Astro.url.pathname, Astro.site ?? Astro.url.origin);
+const blogUrl = (import.meta.env.PUBLIC_BLOG_URL || "https://blog.buptmerak.cn").replace(/\/+$/, "");
 const resolvedImage = new URL(image, Astro.site ?? Astro.url.origin).href;
 ---
 
@@ -30,6 +31,7 @@ const resolvedImage = new URL(image, Astro.site ?? Astro.url.origin).href;
     <title>{title}</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={canonicalURL} />
+    <link rel="alternate" type="application/rss+xml" title={`${SITE_NAME} Blog RSS`} href={`${blogUrl}/rss.xml`} />
 
     <!-- Favicon -->
     <link rel="icon" type="image/png" href="/favicon.png" />

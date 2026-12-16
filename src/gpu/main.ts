@@ -26,7 +26,7 @@ export async function mountCrt() {
       icp: root.dataset.icp ?? "",
     });
     renderer.tessFreeze = params.has("freeze");
-    new InputController(canvas, renderer);
+    new InputController(canvas, renderer, root.dataset.blogUrl || "https://blog.buptmerak.cn");
 
     const onResize = () => renderer.resize();
     window.addEventListener("resize", onResize, { passive: true });

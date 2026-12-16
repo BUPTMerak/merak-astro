@@ -23,6 +23,7 @@ export class InputController {
   constructor(
     private canvas: HTMLCanvasElement,
     private renderer: CrtRenderer,
+    private blogUrl = "https://blog.buptmerak.cn",
   ) {
     canvas.addEventListener("pointerdown", this.onDown);
     canvas.addEventListener("pointermove", this.onMove);
@@ -187,6 +188,8 @@ export class InputController {
       if (!button) return;
       if (button.action === "home") {
         window.location.href = "/";
+      } else if (button.action === "blog") {
+        window.location.href = this.blogUrl;
       } else {
         this.renderer.scene.openPopup(button.action);
       }

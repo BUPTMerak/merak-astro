@@ -4,20 +4,21 @@ import Layout from "@/layouts/Layout.astro";
 import "@/styles/global.css";
 
 const icp = import.meta.env.PUBLIC_ICP;
+const blogUrl = import.meta.env.PUBLIC_BLOG_URL || "https://blog.buptmerak.cn";
 ---
 
 <Layout>
-  <div class="crt-gpu" data-crt-gpu data-map={sphereWide.src} data-icp={icp}>
+  <div class="crt-gpu" data-crt-gpu data-map={sphereWide.src} data-icp={icp} data-blog-url={blogUrl}>
     <canvas
       data-crt-canvas
       role="img"
-      aria-label="Merak retro terminal. Use the Home, About, Projects and Contact buttons."
+      aria-label="Merak retro terminal. Use the Home, Blog, About, Projects and Contact buttons."
       aria-describedby="crt-help"></canvas>
     <p id="crt-help" class="crt-fallback">
       Merak — Building Things for the Web. A retro-terminal portfolio. Welcome to the retro
-      terminal! System initialized successfully. Ready for input. About: Hello! Welcome to my corner
-      of the internet. I build things for the web. Projects: Directory of C:\PROJECTS, projects
-      coming soon. Contact: get in touch.
+      terminal! System initialized successfully. Ready for input. Blog: read articles at {blogUrl}.
+      About: Hello! Welcome to my corner of the internet. I build things for the web. Projects:
+      Directory of C:\PROJECTS, projects coming soon. Contact: get in touch.
     </p>
     <div class="crt-fallback">
       <h1>Merak — Building Things for the Web</h1>
@@ -25,6 +26,7 @@ const icp = import.meta.env.PUBLIC_ICP;
         A retro-terminal portfolio. I build things for the web — interfaces, tools, and experiments
         that feel alive.
       </p>
+      <p><a href={blogUrl}>Blog — Read Articles (C:\BLOG)</a></p>
       <p>Welcome to the retro terminal! System initialized successfully. Ready for input.</p>
       <p>About: Hello! Welcome to my corner of the internet. I build things for the web.</p>
       <p>Projects: Directory of C:\PROJECTS. Projects coming soon…</p>
@@ -40,7 +42,10 @@ const icp = import.meta.env.PUBLIC_ICP;
       }
     </div>
     <noscript>
-      <p class="crt-noscript">This experience needs JavaScript enabled.</p>
+      <div class="crt-noscript">
+        <p>This experience needs JavaScript enabled.</p>
+        <p><a href={blogUrl}>Open Merak Blog ({blogUrl})</a></p>
+      </div>
     </noscript>
   </div>
 </Layout>
@@ -84,11 +89,18 @@ const icp = import.meta.env.PUBLIC_ICP;
   .crt-noscript {
     position: absolute;
     inset: 0;
-    display: grid;
-    place-items: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
     background: #000;
     color: #4ade80;
     font: 14px monospace;
+  }
+  .crt-noscript a {
+    color: #00d3f3;
+    text-decoration: underline;
   }
 </style>
 

@@ -118,7 +118,7 @@ const PHONE_METRICS: Metrics = {
   navPadX: 8,
   navPadY: 6,
   navBtnH: 20,
-  navBtnPadX: 12,
+  navBtnPadX: 9,
   navGap: 4,
   navH: 61.5,
   icpSize: 10,
@@ -286,7 +286,7 @@ export class Scene {
     label: string;
     x: number;
     w: number;
-    action: "home" | "about" | "projects" | "contact";
+    action: "home" | "blog" | "about" | "projects" | "contact";
   }[] = [];
   private pendingIcons: { x: number; y: number; kind: "min" | "max" | "close" }[] = [];
 
@@ -475,7 +475,7 @@ export class Scene {
 
   private navNaturalWidth(): number {
     const m = this.metrics;
-    const labels = ["Home", "About", "Projects", "Contact"];
+    const labels = ["Home", "Blog", "About", "Projects", "Contact"];
     const buttons = labels.reduce(
       (sum, label) => sum + label.length * (m.navSize * 0.5) + m.navBtnPadX * 2,
       0,
@@ -506,8 +506,9 @@ export class Scene {
   private computeNavButtons(navW: number) {
     const nav = this.windows.find((w) => w.kind === "nav");
     if (!nav) return;
-    const defs: { label: string; action: "home" | "about" | "projects" | "contact" }[] = [
+    const defs: { label: string; action: "home" | "blog" | "about" | "projects" | "contact" }[] = [
       { label: "Home", action: "home" },
+      { label: "Blog", action: "blog" },
       { label: "About", action: "about" },
       { label: "Projects", action: "projects" },
       { label: "Contact", action: "contact" },
