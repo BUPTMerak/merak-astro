@@ -64,6 +64,7 @@ precision highp float;
 in vec2 v_uv;
 in vec4 v_color;
 uniform sampler2D u_atlas;
+uniform vec2 u_cellSize;
 uniform vec4 u_shadow;
 uniform vec2 u_shadowStep;
 uniform float u_shadowRadius;
@@ -72,12 +73,20 @@ void main() {
   float a = texture(u_atlas, v_uv).a;
   float sh = 0.0;
   if (u_shadowRadius > 0.0 && u_shadow.a > 0.0) {
+    // Keep shadow taps inside the glyph's own atlas cell so wide blurs do not
+    // sample neighbouring glyphs.
+    vec2 halfTexel = 0.5 / vec2(textureSize(u_atlas, 0));
+    vec2 cellMin = floor(v_uv / u_cellSize) * u_cellSize + halfTexel;
+    vec2 cellMax = cellMin + u_cellSize - 2.0 * halfTexel;
     // 5x5 Gaussian approximation of the CSS text-shadow blur (sigma = blur/2).
     float wsum = 0.0;
     for (int dy = -2; dy <= 2; dy++) {
       for (int dx = -2; dx <= 2; dx++) {
         float w = exp(-float(dx * dx + dy * dy) * 0.5);
-        sh += texture(u_atlas, v_uv + vec2(float(dx), float(dy)) * u_shadowStep).a * w;
+        vec2 suv = v_uv + vec2(float(dx), float(dy)) * u_shadowStep;
+        if (suv.x >= cellMin.x && suv.x <= cellMax.x && suv.y >= cellMin.y && suv.y <= cellMax.y) {
+          sh += texture(u_atlas, suv).a * w;
+        }
         wsum += w;
       }
     }
@@ -170,14 +179,14 @@ void main() {
 const WINDOWS_FS = `#version 300 es
 ${FLAT_COMMON}
 uniform sampler2D u_windows;
-uniform vec2 u_content;
-uniform vec3 u_transform;
+uniform vec2 u_winSize;
+uniform vec2 u_offset;
 uniform vec3 u_grade;
 
 void main() {
-  vec2 local = (boxPos() + BORDER - u_transform.yz) / u_transform.x;
-  if (local.x < 0.0 || local.y < 0.0 || local.x > u_content.x || local.y > u_content.y) discard;
-  vec4 w = texture(u_windows, vec2(local.x / u_content.x, 1.0 - local.y / u_content.y));
+  vec2 p = (boxPos() + BORDER - u_offset) * u_dpr;
+  if (p.x < 0.0 || p.y < 0.0 || p.x > u_winSize.x || p.y > u_winSize.y) discard;
+  vec4 w = texture(u_windows, vec2(p.x / u_winSize.x, 1.0 - p.y / u_winSize.y));
   if (w.a <= 0.0) discard;
 
   // filter: contrast() brightness() saturate()
@@ -382,13 +391,20 @@ export class CrtRenderer {
     this.contentW = Math.max(1, cssW - INSET * 2);
     this.contentH = Math.max(1, cssH - INSET * 2);
     this.warp = window.innerWidth > 1200;
-    this.transform = createTransform(cssW, cssH, INSET, this.warp);
+    const rawTransform = createTransform(cssW, cssH, INSET, this.warp);
+    // Snap the layer origin to whole device pixels so WINDOWS_FS samples
+    // windowTarget 1:1 at texel centres instead of blurring every stroke.
+    this.transform = {
+      scale: rawTransform.scale,
+      offsetX: Math.round(rawTransform.offsetX * dpr) / dpr,
+      offsetY: Math.round(rawTransform.offsetY * dpr) / dpr,
+    };
     // The original paints the window layer with the content zoom already
     // applied (text is rasterised at the final scale), so rasterise this layer
     // at dpr*zoom too instead of resampling a dpr-sized texture.
     const winScale = dpr * this.transform.scale;
-    const winW = Math.max(1, Math.round(this.contentW * winScale));
-    const winH = Math.max(1, Math.round(this.contentH * winScale));
+    const winW = Math.max(1, Math.ceil(this.contentW * winScale));
+    const winH = Math.max(1, Math.ceil(this.contentH * winScale));
     if (!this.flatTarget) {
       this.flatTarget = new RenderTarget(this.gl, this.canvas.width, this.canvas.height);
       this.windowTarget = new RenderTarget(this.gl, winW, winH);
@@ -458,55 +474,54 @@ export class CrtRenderer {
   }
 
   private makeContext(blink: boolean): DrawContext {
-    const w = this.contentW;
-    const h = this.contentH;
+    const winScale = this.dpr * this.transform.scale;
+    const renderW = this.windowTarget.width / winScale;
+    const renderH = this.windowTarget.height / winScale;
     return {
       palette: this.palette,
       quad: this.quad,
       glyph: this.glyph,
       atlas: (size, weight, mono, extra) =>
-        getAtlas(
-          this.gl,
-          size,
-          weight,
-          this.dpr * this.transform.scale,
-          mono ? MONO_STACK : "Unifont, monospace",
-          extra,
-        ),
+        getAtlas(this.gl, size, weight, winScale, mono ? MONO_STACK : "Unifont, monospace", extra),
       // The window layer is rasterised unscaled, like the browser's own
       // layer; its target is dpr*zoom-sized so glyphs rasterise at the final
       // on-screen scale (the composite then samples it 1:1).
       transform: IDENTITY,
-      cssW: w,
-      cssH: h,
-      dpr: this.dpr * this.transform.scale,
-      setClip: (rect) => setClip(this.gl, w, h, this.dpr * this.transform.scale, rect),
+      cssW: this.contentW,
+      cssH: this.contentH,
+      dpr: winScale,
+      setClip: (rect) => setClip(this.gl, renderW, renderH, winScale, rect),
       flushQuads: () => {
         this.gl.useProgram(this.solid.program);
         setUniforms(this.gl, this.solid, { u_scale: 1, u_offset: [0, 0] });
-        this.quad.flush(this.gl, this.solid, w, h);
+        this.quad.flush(this.gl, this.solid, renderW, renderH);
       },
-      flushGlyphs: () => {
+      flushGlyphs: (shadow = true) => {
         this.gl.useProgram(this.glyphProg.program);
         const a = this.glyph.atlas;
+        const useShadow = shadow && this.palette.shadowBlur > 0 && this.palette.shadow[3] > 0;
         setUniforms(this.gl, this.glyphProg, {
           u_scale: 1,
           u_offset: [0, 0],
-          u_shadow: [
-            this.palette.shadow[0],
-            this.palette.shadow[1],
-            this.palette.shadow[2],
-            this.palette.shadow[3],
-          ],
-          u_shadowStep: a
+          u_cellSize: a ? [a.cellUV[0], a.cellUV[1]] : [1, 1],
+          u_shadow: useShadow
             ? [
-                (this.palette.shadowBlur * 0.5 * a.pixelScale) / a.canvas.width,
-                (this.palette.shadowBlur * 0.5 * a.pixelScale) / a.canvas.height,
+                this.palette.shadow[0],
+                this.palette.shadow[1],
+                this.palette.shadow[2],
+                this.palette.shadow[3],
               ]
-            : [0, 0],
-          u_shadowRadius: this.palette.shadowBlur * (a ? a.pixelScale : this.dpr),
+            : [0, 0, 0, 0],
+          u_shadowStep:
+            useShadow && a
+              ? [
+                  (this.palette.shadowBlur * 0.5 * a.pixelScale) / a.canvas.width,
+                  (this.palette.shadowBlur * 0.5 * a.pixelScale) / a.canvas.height,
+                ]
+              : [0, 0],
+          u_shadowRadius: useShadow ? this.palette.shadowBlur * (a ? a.pixelScale : this.dpr) : 0,
         });
-        this.glyph.flush(this.gl, this.glyphProg, w, h);
+        this.glyph.flush(this.gl, this.glyphProg, renderW, renderH);
       },
       tesseractText: (bw, bh, fontSize) => {
         const key = `${bw}|${bh}|${fontSize}`;
@@ -594,8 +609,8 @@ export class CrtRenderer {
       gl.useProgram(this.windowsProg.program);
       if (tex) gl.uniform1i(tex, 0);
       this.fullscreenPass(this.windowsProg, {
-        u_content: [this.contentW, this.contentH],
-        u_transform: [this.transform.scale, this.transform.offsetX, this.transform.offsetY],
+        u_winSize: [this.windowTarget.width, this.windowTarget.height],
+        u_offset: [this.transform.offsetX, this.transform.offsetY],
         u_grade: [p.grade.contrast, p.grade.brightness, p.grade.saturate],
       });
     }

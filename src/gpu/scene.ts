@@ -60,16 +60,16 @@ const DESKTOP_METRICS: Metrics = {
   smallSize: 8,
   smallLine: 8,
   smallBase: 7,
-  navSize: 10,
-  navLine: 13.3333,
-  navBase: 12.6667,
+  navSize: 12,
+  navLine: 16,
+  navBase: 14.5,
   navPadX: 4,
   navPadY: 4,
-  navBtnH: 17.3333,
+  navBtnH: 20,
   navBtnPadX: 8,
-  navGap: 2,
-  navH: 53.3333,
-  icpSize: 8,
+  navGap: 3,
+  navH: 56,
+  icpSize: 10,
 };
 
 const TABLET_METRICS: Metrics = {
@@ -86,16 +86,16 @@ const TABLET_METRICS: Metrics = {
   smallSize: 6,
   smallLine: 6,
   smallBase: 5,
-  navSize: 10,
-  navLine: 13.3333,
-  navBase: 12.6667,
+  navSize: 12,
+  navLine: 16,
+  navBase: 14.5,
   navPadX: 4,
   navPadY: 4,
-  navBtnH: 17.3333,
+  navBtnH: 20,
   navBtnPadX: 8,
-  navGap: 2,
-  navH: 54.8333,
-  icpSize: 8,
+  navGap: 3,
+  navH: 57.5,
+  icpSize: 10,
 };
 
 const PHONE_METRICS: Metrics = {
@@ -178,7 +178,7 @@ export interface DrawContext {
   dpr: number;
   setClip: (rect: [number, number, number, number] | null) => void;
   flushQuads: () => void;
-  flushGlyphs: () => void;
+  flushGlyphs: (shadow?: boolean) => void;
   tesseractText: (bodyW: number, bodyH: number, fontSize: number) => string;
   metrics: Metrics;
   time: number;
@@ -331,7 +331,7 @@ export class Scene {
       kind: "nav",
       title: WINDOW_TITLES.nav,
       x: Math.round((contentW - navW) / 2),
-      y: Math.round(contentH - navMeasured - contentH * 0.03),
+      y: Math.round(contentH - navMeasured - contentH * 0.05),
       w: navW,
       h: navH,
       z: 9999,
@@ -504,8 +504,6 @@ export class Scene {
   }
 
   private computeNavButtons(navW: number) {
-    const nav = this.windows.find((w) => w.kind === "nav");
-    if (!nav) return;
     const defs: { label: string; action: "home" | "blog" | "about" | "projects" | "contact" }[] = [
       { label: "Home", action: "home" },
       { label: "Blog", action: "blog" },
@@ -609,8 +607,8 @@ export class Scene {
         if (box && px >= box.x - 2 && px <= box.x + box.w + 2 && py >= box.y - 2 && py <= box.y + box.h + 2) {
           return { win, part: "icp", navIndex: -1 };
         }
-        const bodyY = win.y + BORDER + this.metrics.titleH;
-        if (py >= bodyY && py <= bodyY + 25) {
+        const btnTop = win.y + BORDER + this.metrics.titleH + this.metrics.navPadY;
+        if (py >= btnTop && py <= btnTop + this.metrics.navBtnH) {
           for (let i = 0; i < this.navButtons.length; i++) {
             const b = this.navButtons[i];
             if (px >= win.x + b.x && px <= win.x + b.x + b.w) {
@@ -907,7 +905,9 @@ export class Scene {
   private drawNav(ctx: DrawContext, win: WindowState, bodyX: number, bodyY: number) {
     const p = ctx.palette;
     const m = ctx.metrics;
-    const navFont = ctx.atlas(m.navSize, 700);
+    // Unifont only ships weight 400; 700 forces synthetic bolding that smears
+    // small button labels together.
+    const navFont = ctx.atlas(m.navSize, 400);
     for (let i = 0; i < this.navButtons.length; i++) {
       const b = this.navButtons[i];
       const hovered = win.hoverNav === i;
@@ -915,18 +915,14 @@ export class Scene {
     }
     ctx.flushQuads();
     this.setAtlas(ctx, navFont);
+    const labelBase =
+      bodyY + m.navPadY + (m.navBtnH - (navFont.ascent + navFont.descent)) / 2 + navFont.ascent;
     for (let i = 0; i < this.navButtons.length; i++) {
       const b = this.navButtons[i];
-      addText(
-        ctx.glyph,
-        navFont,
-        b.label,
-        win.x + b.x + m.navBtnPadX,
-        bodyY + m.navPadY + m.navBase,
-        p.text,
-      );
+      const labelX = win.x + b.x + (b.w - textWidth(navFont, b.label)) / 2;
+      addText(ctx.glyph, navFont, b.label, labelX, labelBase, p.text);
     }
-    ctx.flushGlyphs();
+    ctx.flushGlyphs(false);
 
     // ICP filing link, right of the buttons (ml-auto in the DOM).
     const icp = this.icpLayout;
@@ -946,7 +942,7 @@ export class Scene {
           }
         }
       }
-      ctx.flushGlyphs();
+      ctx.flushGlyphs(false);
     }
     void win;
     void bodyX;
@@ -998,8 +994,8 @@ export class Scene {
       this.setAtlas(ctx, normal);
       const maxW = win.w - BORDER * 2 - m.bodyPad * 2;
       for (const t of [
-        "Hello! Welcome to my corner of the internet.",
-        "I build things for the web.",
+        "Hello! Welcome to Merak.",
+        "We are a CTF team from Beijing University of Posts and Telecommunications (BUPT).",
       ]) {
         for (const wrapped of wrapLines(t, maxW, normal)) {
           addText(ctx.glyph, normal, wrapped, x, line + m.bodyBase, p.green);
@@ -1101,8 +1097,8 @@ export class Scene {
   }
 
   navButtonAt(win: WindowState, px: number, py: number): number {
-    const bodyY = win.y + BORDER + this.metrics.titleH;
-    if (py < bodyY || py > bodyY + 25) return -1;
+    const btnTop = win.y + BORDER + this.metrics.titleH + this.metrics.navPadY;
+    if (py < btnTop || py > btnTop + this.metrics.navBtnH) return -1;
     for (let i = 0; i < this.navButtons.length; i++) {
       const b = this.navButtons[i];
       if (px >= win.x + b.x && px <= win.x + b.x + b.w) return i;

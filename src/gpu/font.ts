@@ -33,6 +33,7 @@ export interface GlyphAtlas {
   descent: number;
   cellW: number;
   cellH: number;
+  cellUV: readonly [number, number];
   pad: number;
   texture: WebGLTexture;
   canvas: HTMLCanvasElement;
@@ -67,9 +68,11 @@ export function getAtlas(
   mctx.font = `${weight} ${px}px ${family}`;
   const metrics = mctx.measureText("M");
   const advancePx = metrics.width || px * 0.5;
-  const ascentPx = metrics.fontBoundingBoxAscent ?? px * 0.8;
-  const descentPx = metrics.fontBoundingBoxDescent ?? px * 0.2;
-  const pad = Math.max(1, Math.ceil(pixelScale));
+  const ascentPx = Math.round(metrics.fontBoundingBoxAscent ?? px * 0.8);
+  const descentPx = Math.ceil(metrics.fontBoundingBoxDescent ?? px * 0.2);
+  // Keep pad and cell dimensions multiples of ss so each glyph quad lands on
+  // whole render-target pixels and samples 1:1 (ss=1) or exact 2x2 boxes (ss=2).
+  const pad = Math.max(1, Math.ceil(dpr)) * ss;
   // Fullwidth glyphs (e.g. the ICP filing text) are wider than the monospace
   // advance; size the cell by the widest actual ink so it cannot bleed into
   // the neighbouring cell.
@@ -80,9 +83,11 @@ export function getAtlas(
       inkW = Math.max(inkW, m.actualBoundingBoxLeft + m.actualBoundingBoxRight);
     }
   }
-  // +1 leaves room for the +-0.5px subpixel shift of the phase variants.
-  const cellW = Math.ceil(inkW) + pad * 2 + 1;
-  const cellH = Math.ceil(ascentPx + descentPx) + pad * 2 + 1;
+  // +ss leaves room for the +-0.5 target-pixel subpixel shift of the phase variants.
+  const cellW = Math.ceil((Math.ceil(inkW) + pad * 2 + ss) / ss) * ss;
+  const cellH =
+    Math.ceil((Math.ceil(ascentPx + descentPx) + pad * 2 + (GLYPH_PHASES_Y > 1 ? ss : 0)) / ss) *
+    ss;
 
   const cols = 16;
   const rows = Math.ceil((chars.length * GLYPH_PHASES * GLYPH_PHASES_Y) / cols);
@@ -108,16 +113,17 @@ export function getAtlas(
         const row = Math.floor(idx / cols);
         const cx = col * cellW;
         const cy = row * cellH;
-        const shiftX = xp / GLYPH_PHASES - 0.5;
-        const shiftY = yp / GLYPH_PHASES_Y - 0.5;
+        const shiftX = (xp / GLYPH_PHASES - 0.5) * ss;
+        const shiftY = GLYPH_PHASES_Y > 1 ? (yp / GLYPH_PHASES_Y - 0.5) * ss : 0;
         ctx.fillText(ch, cx + pad + shiftX, cy + pad + ascentPx + shiftY);
-        // Inset the UVs by half a texel: linear filtering at the quad edges
-        // would otherwise bleed the neighbouring cell's ink in.
+        // Full-cell UVs match the integer-pixel destination quad: fragment centres
+        // land at cx+0.5 .. cx+cellW-0.5 (ss=1) or exact 2x2 midpoints (ss=2),
+        // staying strictly inside the padded cell with no resampling stretch.
         rects.push({
-          u0: (cx + 0.5) / W,
-          v0: (cy + 0.5) / H,
-          u1: (cx + cellW - 0.5) / W,
-          v1: (cy + cellH - 0.5) / H,
+          u0: cx / W,
+          v0: cy / H,
+          u1: (cx + cellW) / W,
+          v1: (cy + cellH) / H,
         });
       }
     }
@@ -141,6 +147,7 @@ export function getAtlas(
     descent: descentPx / pixelScale,
     cellW: cellW / pixelScale,
     cellH: cellH / pixelScale,
+    cellUV: [cellW / W, cellH / H],
     pad: pad / pixelScale,
     texture,
     canvas,
@@ -166,25 +173,28 @@ export function addText(
   const pad = atlas.pad * scale;
   const ascent = atlas.ascent * scale;
   const space = atlas.glyphs.get(" ") ?? atlas.glyphs.get("?");
-  // The DOM renders text at fractional x with subpixel positioning. Each glyph
-  // has 8 pre-rasterised horizontal phases; pick the nearest to the true pen.
-  const snap = (v: number) => Math.round(v * atlas.pixelScale) / atlas.pixelScale;
+  // The DOM renders text at fractional x with subpixel positioning. Snap the
+  // quad to whole render-target pixels and pick the pre-rasterised subpixel phase.
+  const snap = (v: number) => Math.round(v * atlas.dpr) / atlas.dpr;
   for (const ch of text) {
     const rects = atlas.glyphs.get(ch) ?? space;
     if (rects) {
       const snapped = snap(pen);
-      const frac = pen - snapped;
+      const frac = (pen - snapped) * atlas.dpr;
       const phaseX = Math.min(
         GLYPH_PHASES - 1,
         Math.max(0, Math.round(frac * GLYPH_PHASES) + GLYPH_PHASES / 2),
       );
       const ty = baseline - ascent - pad;
       const snappedY = snap(ty);
-      const fracY = ty - snappedY;
-      const phaseY = Math.min(
-        GLYPH_PHASES_Y - 1,
-        Math.max(0, Math.round(fracY * GLYPH_PHASES_Y) + GLYPH_PHASES_Y / 2),
-      );
+      const fracY = (ty - snappedY) * atlas.dpr;
+      const phaseY =
+        GLYPH_PHASES_Y > 1
+          ? Math.min(
+              GLYPH_PHASES_Y - 1,
+              Math.max(0, Math.round(fracY * GLYPH_PHASES_Y) + GLYPH_PHASES_Y / 2),
+            )
+          : 0;
       const g = rects[phaseX * GLYPH_PHASES_Y + phaseY] ?? rects[0];
       if (g) {
         batch.add(snapped - pad, snappedY, cellW, cellH, g.u0, g.v0, g.u1, g.v1, color);
